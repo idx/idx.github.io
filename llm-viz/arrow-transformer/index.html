@@ -1,0 +1,1020 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="RMSNorm と MoE を、箱を入れたり外したりできる矢印の動きで確かめる 2 次元の玩具モデル。">
+<style>
+/* base the page was written against */
+:root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+body { margin: 0; }
+img { max-width: 100%; }
+[hidden] { display: none !important; }
+</style>
+<title>矢印で読む Transformer</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Shippori+Mincho:wght@600;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
+<style>
+/* Layout: one lesson column on a blackboard. Each step is a square stage on the left and its narration, circuit, controls and readouts on the right; stacks on narrow screens. Single dark look by choice. */
+:root {
+  color-scheme: dark;
+  --bg: #0f1720;
+  --panel: #151f2b;
+  --line: #2a3a4c;
+  --fg: #e7edf3;
+  --muted: #94a5b6;
+  --stream: #62c6ea;   /* メモ帳 */
+  --copy: #f3d360;     /* 読む用のコピー */
+  --delta: #84d99a;    /* 箱の返事 */
+  --expert: #f28b78;   /* 専門家 */
+  --shared: #b9a6ee;   /* 常駐の専門家 */
+  --warn: #ff9f5a;     /* Norm なし */
+  --on-accent: #0f1720;
+  --display: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --body: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--body);
+  font-size: 16px;
+  line-height: 1.85;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 72px;
+}
+.wrap { max-width: 1000px; margin-inline: auto; display: flex; flex-direction: column; gap: 64px; }
+header { display: flex; flex-direction: column; gap: 16px; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; color: var(--muted); margin: 0; }
+h1 { font-family: var(--display); font-weight: 700; font-size: clamp(30px, 5vw, 44px); line-height: 1.3; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--display); font-weight: 600; font-size: clamp(21px, 3vw, 26px); line-height: 1.45; margin: 0; text-wrap: balance; }
+h3 { font-size: 14px; font-weight: 700; margin: 0; color: var(--muted); letter-spacing: .06em; }
+p { margin: 0; max-width: 36em; }
+.lede { color: var(--fg); max-width: 40em; }
+.small { font-size: 13.5px; color: var(--muted); line-height: 1.8; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.legend li { display: flex; align-items: center; gap: 8px; }
+.sw { width: 22px; height: 4px; border-radius: 2px; flex: none; }
+.sw.dash { height: 0; border-top: 2px dashed var(--muted); border-radius: 0; }
+.step { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 36px; align-items: start; }
+.stepno { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; color: var(--muted); }
+.talk { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.stage { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; aspect-ratio: 1; width: 100%; max-width: 440px; }
+.stage svg { display: block; width: 100%; height: 100%; }
+@media (max-width: 820px) { .step { grid-template-columns: minmax(0, 1fr); gap: 20px; } .stage { margin-inline: auto; } }
+
+.axis { stroke: var(--line); stroke-width: 1; fill: none; }
+.ring { fill: none; stroke: var(--copy); stroke-opacity: .5; stroke-width: 1.5; stroke-dasharray: 4 5; }
+.arrow line { stroke: currentColor; stroke-linecap: round; fill: none; }
+.arrow polygon { fill: currentColor; stroke: none; }
+.arrow.ghost line { stroke-dasharray: 2 7; }
+.a-stream { color: var(--stream); } .a-copy { color: var(--copy); } .a-delta { color: var(--delta); }
+.a-expert { color: var(--expert); } .a-shared { color: var(--shared); }
+.svgtxt { fill: var(--muted); font-family: var(--mono); font-size: 12px; }
+.keytxt { fill: var(--expert); font-family: var(--mono); font-size: 13px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+.hit { fill: #000; fill-opacity: 0; }
+.handle { cursor: grab; touch-action: none; outline: none; }
+.handle .knob { fill: var(--bg); stroke: currentColor; stroke-width: 2.5; }
+.handle:focus-visible .knob { stroke: var(--fg); stroke-width: 4; }
+.trail { fill: none; stroke: var(--stream); stroke-opacity: .45; stroke-width: 1.5; stroke-linejoin: round; }
+.keydot { fill: var(--expert); }
+
+/* experts as switches, and their territories on the ring */
+.expert { cursor: pointer; outline: none; }
+.expert.dim .arrow, .expert.dim .keytxt { opacity: .32; }
+.expert.muted .arrow { opacity: .14; }
+.expert.muted .arrow line { stroke-dasharray: 3 4; }
+.expert.muted .keytxt { fill: var(--muted); opacity: .7; }
+.expert:hover .keytxt, .expert:focus-visible .keytxt { fill: var(--fg); opacity: 1; }
+.terr { fill: none; stroke: var(--expert); stroke-width: 4; opacity: .25; }
+.terr.on { opacity: 1; }
+
+/* circuit: the block diagram, with wires coloured by what flows through them */
+.circuit { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; width: 100%; max-width: 440px; }
+.circuit svg { display: block; width: 100%; height: auto; }
+.w { fill: none; stroke-width: 2.5; }
+.w-stream { stroke: var(--stream); } .w-copy { stroke: var(--copy); } .w-delta { stroke: var(--delta); }
+.f-stream { fill: var(--stream); } .f-delta { fill: var(--delta); }
+.cbox rect { fill: var(--panel); stroke-width: 2; }
+.cbox text { font-family: var(--mono); font-size: 13px; text-anchor: middle; dominant-baseline: central; fill: var(--fg); }
+.cbox.norm rect { stroke: var(--copy); } .cbox.moe rect { stroke: var(--expert); }
+.cbox.norm { cursor: pointer; outline: none; transition: transform .35s ease, opacity .35s ease; }
+.cbox.norm.out { transform: translateY(30px); opacity: .7; }
+.cbox.norm.out rect { stroke-dasharray: 5 4; }
+.cbox.norm:hover rect, .cbox.norm:focus-visible rect { stroke: var(--fg); stroke-width: 3; }
+.cbox.norm.lit rect { fill: color-mix(in srgb, var(--copy) 32%, var(--panel)); }
+.cbox.moe.lit rect { fill: color-mix(in srgb, var(--expert) 32%, var(--panel)); }
+.cplus circle { fill: var(--panel); stroke: var(--delta); stroke-width: 2; }
+.cplus line { stroke: var(--delta); stroke-width: 2; fill: none; }
+.cplus.lit circle { fill: color-mix(in srgb, var(--delta) 38%, var(--panel)); }
+@media (prefers-reduced-motion: reduce) { .cbox.norm { transition: none; } }
+
+/* inside RMSNorm */
+.dlocus { fill: none; stroke: var(--copy); stroke-width: 1.6; }
+ol.todo { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 8px; max-width: 36em; }
+.gtile { fill: none; stroke: var(--fg); stroke-opacity: .4; stroke-width: 1; }
+.gbig { fill: none; stroke: var(--warn); stroke-width: 2.5; }
+.gunit.gfill { fill: var(--copy); fill-opacity: .3; stroke-opacity: 1; }
+.bar-s { fill: var(--stream); } .bar-c { fill: var(--copy); } .bar-w { fill: var(--warn); }
+.wtxt { fill: var(--warn); font-family: var(--mono); font-size: 12px; }
+.ftxt { fill: var(--fg); font-family: var(--body); font-size: 12.5px; }
+label.knob { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; max-width: 440px; }
+label.knob input { flex: 1 1 140px; min-width: 0; accent-color: var(--stream); }
+button[aria-pressed="true"] { border-color: var(--stream); color: var(--stream); }
+/* where am I: the one-layer circuit as chips, the current part marked */
+.where { display: flex; flex-direction: column; gap: 8px; }
+.map { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 7px; font-size: 12.5px; color: var(--muted); }
+.map .chip { border: 1px solid var(--line); border-radius: 3px; padding: 0 8px; white-space: nowrap; }
+.map .chip.on { border-color: var(--fg); color: var(--fg); background: var(--panel); font-weight: 700; }
+.map .lbl { margin-right: 3px; }
+/* the side trip inside the RMSNorm box, outlined in the box's own colour */
+.inside { display: flex; flex-direction: column; gap: 56px; border: 1.5px dashed color-mix(in srgb, var(--copy) 60%, transparent); border-radius: 6px; padding: 28px 24px 32px; }
+.inside > header { gap: 10px; }
+.recap { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 24px; }
+@media (max-width: 820px) { .inside { padding: 20px 14px 24px; gap: 44px; } }
+.w-mid { stroke: var(--muted); } .f-copy { fill: var(--copy); }
+.cbox.norm.alt rect { stroke: var(--warn); stroke-dasharray: 5 4; }
+.qtxt { fill: var(--copy); font-family: var(--mono); font-size: 12px; }
+/* RMS on the arrow: neutral white marks the working shapes of the calculation */
+h1, h2 { word-break: auto-phrase; }
+.a-eq { color: var(--fg); }
+.gsq { fill: var(--fg); fill-opacity: .1; stroke: var(--fg); stroke-opacity: .75; stroke-width: 1.5; }
+.gunit { fill: none; stroke: var(--copy); stroke-opacity: .8; stroke-width: 1.5; stroke-dasharray: 4 4; }
+.gbox { fill: none; stroke: var(--fg); stroke-opacity: .45; stroke-width: 1.2; stroke-dasharray: 3 4; }
+.gleg { stroke: var(--fg); stroke-width: 3; stroke-linecap: round; fill: none; }
+.gtxt { fill: var(--fg); font-family: var(--mono); font-size: 12px; text-anchor: middle; dominant-baseline: central; }
+.cbox.part rect { stroke: var(--copy); }
+.cbox.part.lit rect { fill: color-mix(in srgb, var(--copy) 32%, var(--panel)); }
+.scrub { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; max-width: 440px; }
+.scrub input { flex: 1 1 160px; min-width: 0; accent-color: var(--copy); }
+input:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+
+.readout { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 18px; margin: 0; font-size: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+.readout dt { color: var(--muted); }
+.readout dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.c-stream { color: var(--stream); } .c-copy { color: var(--copy); } .c-delta { color: var(--delta); } .c-expert { color: var(--expert); } .c-warn { color: var(--warn); }
+.meterwrap { display: flex; flex-direction: column; gap: 6px; max-width: 440px; }
+.meter { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; background: var(--delta); }
+
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button { font: inherit; font-size: 14px; font-weight: 500; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 7px 14px; cursor: pointer; }
+button.primary { background: var(--stream); border-color: var(--stream); color: var(--on-accent); font-weight: 700; }
+button:hover:not(:disabled) { border-color: var(--fg); }
+button:disabled { opacity: .4; cursor: default; }
+button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+
+.scores { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--line); padding-top: 14px; font-size: 13.5px; }
+.srow { display: grid; grid-template-columns: 4.2em minmax(0, 1fr) 3em 6.4em; gap: 10px; align-items: center; color: var(--muted); }
+.srow .who { font-family: var(--mono); }
+.srow .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.srow .bar i { display: block; height: 100%; background: var(--expert); opacity: .45; }
+.srow .val, .srow .tag { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.srow.on { color: var(--fg); }
+.srow.on .who { color: var(--expert); }
+.srow.on .bar i { opacity: 1; }
+.srow.mute { opacity: .5; }
+.srow.sh .who, .srow.sh .tag { color: var(--shared); }
+.srow.sh .bar i { background: var(--shared); opacity: 1; }
+.pips { display: flex; gap: 5px; align-items: center; }
+.pip { width: 14px; height: 14px; border-radius: 2px; border: 1.5px solid var(--line); box-sizing: border-box; }
+.pip.on { background: var(--expert); border-color: var(--expert); }
+.pip.sh { background: var(--shared); border-color: var(--shared); }
+.pip.mute { border-style: dashed; opacity: .55; }
+
+.chart { width: 100%; max-width: 440px; }
+.chart svg { display: block; width: 100%; height: auto; }
+.ctick { stroke: var(--line); stroke-width: 1; fill: none; }
+.cline { fill: none; stroke-width: 1.3; stroke-linejoin: round; stroke-dasharray: 3 4; opacity: .6; }
+.cline.on { stroke: var(--stream); } .cline.off { stroke: var(--warn); }
+.cseg { fill: none; stroke-width: 3; stroke-linecap: round; }
+.cseg.on { stroke: var(--stream); } .cseg.off { stroke: var(--warn); }
+.cmark { fill: var(--fg); }
+.clegend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--muted); margin: 6px 0 0; padding: 0; list-style: none; }
+.clegend li { display: flex; align-items: center; gap: 7px; }
+.status { font-size: 14px; min-height: 1.85em; }
+
+.notes { display: flex; flex-direction: column; gap: 18px; border-top: 1px solid var(--line); padding-top: 36px; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 14px; min-width: 420px; }
+th, td { text-align: left; padding: 7px 22px 7px 0; border-bottom: 1px solid var(--line); font-weight: 400; }
+thead th { color: var(--muted); font-size: 13px; font-weight: 700; }
+td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+ul.plain { margin: 0; padding-left: 1.2em; max-width: 38em; }
+</style>
+</head>
+<body>
+<div class="wrap" lang="ja">
+  <header>
+    <p class="eyebrow">試作 · RMSNorm と MoE</p>
+    <h1>矢印で読む Transformer</h1>
+    <p class="lede">ブロック図の箱と矢印は、何が流れて何が起きるのかを描いていません。ここでは流れるものを 1 本の矢印として描き、箱を自分の手で入れたり外したりして、その箱が何のためにあるのかを確かめます。本物は 7,168 次元ですが、ここでは 2 次元に縮めた玩具モデルです。数値はすべてこのページの中で実際に計算しています。</p>
+    <ul class="legend" aria-label="色の意味">
+      <li><span class="sw" style="background:var(--stream)"></span>メモ帳。そのトークンについて書き溜めた情報</li>
+      <li><span class="sw" style="background:var(--copy)"></span>箱が読むためのコピー</li>
+      <li><span class="sw" style="background:var(--delta)"></span>箱の返事。あとでメモ帳に継ぎ足す追記</li>
+      <li><span class="sw" style="background:var(--expert)"></span>専門家</li>
+      <li><span class="sw" style="background:var(--shared)"></span>常駐の専門家</li>
+      <li><span class="sw" style="background:var(--fg)"></span>計算の途中で使う図形</li>
+    </ul>
+    <p class="lede">1 層ぶんの回路は、次の 4 つでできています。STEP 1〜5 で RMSNorm、STEP 6 で MoE、STEP 7 で 61 回の繰り返しを見ます。各 STEP の上に、いま回路のどこを見ているかを示します。</p>
+    <div class="map" aria-label="1 層ぶんの回路"><span class="chip">メモ帳</span><span class="sep">→</span><span class="chip">RMSNorm</span><span class="sep">→</span><span class="chip">MoE</span><span class="sep">→</span><span class="chip">足して次の層へ</span></div>
+  </header>
+
+  <section class="step" aria-labelledby="h-a">
+    <div class="stage"><svg id="figA" viewBox="0 0 400 400" role="img" aria-label="メモ帳の矢印、箱が読むコピーの矢印、箱の返事の矢印"></svg></div>
+    <div class="talk">
+      <div class="where">
+        <span class="stepno">STEP 1 / 7</span>
+        <div class="map" aria-label="1 層ぶんの回路のうち、いま見ている場所"><span class="chip">メモ帳</span><span class="sep">→</span><span class="chip on">RMSNorm</span><span class="sep">→</span><span class="chip">MoE</span><span class="sep">→</span><span class="chip">足して次の層へ</span></div>
+      </div>
+      <h2 id="h-a">RMSNorm は、矢印を円の上に乗せる</h2>
+      <p>箱はメモ帳を読んで、緑の矢印を返します。箱の中身は STEP 6 で開けます。まず「長さだけ変えてみる」を押すか、青い矢印の先を引っぱってください。向きは同じなのに、返事の大きさがメモ帳の長さに振り回されます。</p>
+      <div class="circuit"><svg id="circuitA" viewBox="0 0 400 110" role="group" aria-label="メモ帳から箱までの回路図。線の色はそこを流れているもの"></svg></div>
+      <p><strong>次に、回路図の RMSNorm の箱を押して、回路に入れてください。</strong>黄色いコピーが現れます。コピーは向きだけを真似て、先はいつも円の上です。箱はこのコピーを読むので、メモ帳をどれだけ伸ばしても返事は動きません。</p>
+      <p>RMSNorm は、長さを捨てて向きだけを箱に渡す部品です。メモ帳そのものは書き換えません。どうやって長さを捨てているのかは、次の枠の中で箱を開けて見ます。</p>
+      <div class="controls"><button id="sweepA" type="button">長さだけ変えてみる</button></div>
+      <p class="status" id="a-status" aria-live="polite"></p>
+      <div class="meterwrap"><h3>返事の大きさ</h3><div class="meter"><i id="a-meter"></i></div></div>
+      <dl class="readout">
+        <dt>メモ帳の長さ</dt><dd class="c-stream" id="a-xl"></dd>
+        <dt>箱が読んだ矢印の長さ</dt><dd id="a-ul"></dd>
+        <dt>返事の長さ</dt><dd class="c-delta" id="a-dl"></dd>
+      </dl>
+      <p class="small">2 次元では円の半径は √2 ≈ 1.41 です。7,168 次元では半径およそ 84.7 の球面になります。本物はこのあと次元ごとに学習した倍率を掛けますが、ここでは省いています。</p>
+    </div>
+  </section>
+
+  <div class="inside">
+  <header>
+    <h2>RMSNorm の箱の中</h2>
+    <p>点線の枠の中は、RMSNorm の箱を開けて中身を見る寄り道です。RMSNorm がやっているのは「メモ帳を RMS という数で割る」ことだけです。STEP 2 でその RMS が何なのかを見て、STEP 3〜5 でなぜその作り方なのかを確かめます。先を急ぐなら、STEP 6 の MoE へ進んで構いません。</p>
+  </header>
+
+  <section class="step" aria-labelledby="h-g">
+    <div class="stage"><svg id="figG" viewBox="0 0 400 400" role="group" aria-label="メモ帳の矢印とその成分、成分を一辺とする正方形、斜め 45 度に回した矢印"></svg></div>
+    <div class="talk">
+      <div class="where">
+        <span class="stepno">STEP 2 / 7</span>
+        <div class="map" aria-label="1 層ぶんの回路のうち、いま見ている場所"><span class="chip">メモ帳</span><span class="sep">→</span><span class="chip on">RMSNorm</span><span class="sep">→</span><span class="chip">MoE</span><span class="sep">→</span><span class="chip">足して次の層へ</span></div>
+        <div class="map" aria-label="RMSNorm の中のうち、いま見ている場所"><span class="lbl">RMSNorm の中</span><span class="chip on">二乗</span><span class="sep">→</span><span class="chip on">平均</span><span class="sep">→</span><span class="chip on">平方根</span><span class="sep">→</span><span class="chip on">割る</span></div>
+      </div>
+      <h2 id="h-g">RMS は、長さを全成分に均等に配った 1 つぶん</h2>
+      <p>RMSNorm は、メモ帳を RMS という 1 つの数で割る箱です。名前も「RMS で Norm、つまり大きさを揃える」という意味です。RMS は「二乗 → 平均 → 平方根」の順に作ります。「最初から再生」を押すか、つまみを自分で動かして、順に見てください。青い矢印の先は引っぱれます。</p>
+      <div class="circuit"><svg id="circuitG" viewBox="0 0 400 62" role="img" aria-label="RMSNorm の中の回路図。二乗、平均、平方根、割る"></svg></div>
+      <div class="scrub">
+        <button id="g-play" type="button" class="primary">最初から再生</button>
+        <input id="g-t" type="range" min="0" max="4" step="0.01" value="1" aria-label="計算の進み具合">
+      </div>
+      <p class="status" id="g-cap" aria-live="polite"></p>
+      <dl class="readout">
+        <dt>正方形の面積の合計</dt><dd id="g-sum"></dd>
+        <dt>正方形 1 つぶん（平均）</dt><dd id="g-mean"></dd>
+        <dt>RMS（割る数）</dt><dd class="c-copy" id="g-rms"></dd>
+      </dl>
+      <p class="small">2 つの正方形の面積の合計は、矢印の長さの二乗です（ピタゴラスの定理）。だから長さを変えずに矢印を回しても、合計は変わりません。次元がいくつあっても同じで、7,168 次元のメモ帳の RMS は「長さを 7,168 個の成分に均等に配ったときの 1 つぶん」です。そこで割ると 1 つぶんが 1 になり、矢印の長さは √7168 ≈ 84.7 になります。</p>
+    </div>
+  </section>
+
+  <section class="step" aria-labelledby="h-d">
+    <div class="stage"><svg id="figD" viewBox="0 0 400 400" role="group" aria-label="メモ帳の矢印、コピーの矢印、コピーの先が通る道"></svg></div>
+    <div class="talk">
+      <div class="where">
+        <span class="stepno">STEP 3 / 7</span>
+        <div class="map" aria-label="1 層ぶんの回路のうち、いま見ている場所"><span class="chip">メモ帳</span><span class="sep">→</span><span class="chip on">RMSNorm</span><span class="sep">→</span><span class="chip">MoE</span><span class="sep">→</span><span class="chip">足して次の層へ</span></div>
+        <div class="map" aria-label="RMSNorm の中のうち、いま見ている場所"><span class="lbl">RMSNorm の中</span><span class="chip on">二乗</span><span class="sep">→</span><span class="chip">平均</span><span class="sep">→</span><span class="chip">平方根</span><span class="sep">→</span><span class="chip">割る</span></div>
+      </div>
+      <h2 id="h-d">二乗は、プラスとマイナスの打ち消し合いを防ぐ</h2>
+      <p>RMSNorm は、メモ帳を RMS で割る箱でした。ここからの 3 つの STEP では、その RMS がなぜ「二乗 → 平均 → 平方根」という作り方なのかを、いちばん素朴な案から組み立て直して確かめます。最初の案は「成分をそのまま平均して、それで割る」です。黄色い実線は、メモ帳の向きを変えたときにコピーの先が通る道です。点線は、めざす STEP 1 の円です。</p>
+      <div class="circuit"><svg id="circuitD" viewBox="0 0 400 92" role="group" aria-label="割る数を作る回路図。二乗を入れたり外したりできます"></svg></div>
+      <div class="controls">
+        <button id="d-rot" type="button" class="primary">向きを回す</button>
+        <button id="d-len" type="button">長さを変える</button>
+      </div>
+      <ol class="todo">
+        <li>「向きを回す」を押してください。コピーの先はまっすぐな線の上を走って画面の外へ飛び出し、戻ってくると逆を向いています。</li>
+        <li>回路図の「二乗」を押して入れ、もう一度「向きを回す」を押してください。道が円になり、コピーはいつもメモ帳と同じ向きを向きます。</li>
+        <li>「長さを変える」を押してください。メモ帳を伸ばすほど、コピーは縮みます。これは次の STEP で直します。</li>
+      </ol>
+      <p class="status" id="d-why"></p>
+      <p class="status" id="d-now" aria-live="polite"></p>
+      <dl class="readout">
+        <dt>割る数</dt><dd id="d-den"></dd>
+        <dt>コピーの長さ</dt><dd class="c-copy" id="d-cl"></dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="step" aria-labelledby="h-q">
+    <div class="stage"><svg id="figQ" viewBox="0 0 400 400" role="img" aria-label="メモ帳を何倍かにしたときの正方形の一辺と面積、それぞれで割ったコピーの長さ"></svg></div>
+    <div class="talk">
+      <div class="where">
+        <span class="stepno">STEP 4 / 7</span>
+        <div class="map" aria-label="1 層ぶんの回路のうち、いま見ている場所"><span class="chip">メモ帳</span><span class="sep">→</span><span class="chip on">RMSNorm</span><span class="sep">→</span><span class="chip">MoE</span><span class="sep">→</span><span class="chip">足して次の層へ</span></div>
+        <div class="map" aria-label="RMSNorm の中のうち、いま見ている場所"><span class="lbl">RMSNorm の中</span><span class="chip">二乗</span><span class="sep">→</span><span class="chip">平均</span><span class="sep">→</span><span class="chip on">平方根</span><span class="sep">→</span><span class="chip">割る</span></div>
+      </div>
+      <h2 id="h-q">平方根は、面積を一辺の長さに戻す</h2>
+      <p>STEP 3 の最後で、メモ帳を伸ばすとコピーが縮みました。二乗して平均した数は、STEP 2 で見た正方形の「面積」だからです。つまみでメモ帳を何倍かにしてください。黄色い点線は、もとの正方形です。</p>
+      <label class="knob" for="q-k"><span id="q-klabel">メモ帳を 2.0 倍にする</span><input id="q-k" type="range" min="0.5" max="3" step="0.1" value="2"></label>
+      <p><strong>メモ帳を 2 倍にすると、正方形の一辺は 2 倍ですが、面積は 4 倍になります。</strong>もとの正方形が 4 枚入る大きさです。2 倍になったメモ帳を、4 倍になった面積で割ると、コピーは半分に縮みます。一辺で割れば 2 ÷ 2 = 1 で、コピーは変わりません。</p>
+      <p>面積から一辺の長さを取り出す計算が、平方根です。</p>
+      <p class="status" id="q-cap" aria-live="polite"></p>
+      <p class="small">STEP 1 で、RMSNorm を入れるとメモ帳をどれだけ伸ばしてもコピーが動かなかったのは、一辺の長さで割っていたからです。</p>
+    </div>
+  </section>
+
+  <section class="step" aria-labelledby="h-m">
+    <div class="stage"><svg id="figM" viewBox="0 0 400 400" role="img" aria-label="次元の数だけ並んだ正方形。全部をつないだ合計と、1 枚ぶんの平均"></svg></div>
+    <div class="talk">
+      <div class="where">
+        <span class="stepno">STEP 5 / 7</span>
+        <div class="map" aria-label="1 層ぶんの回路のうち、いま見ている場所"><span class="chip">メモ帳</span><span class="sep">→</span><span class="chip on">RMSNorm</span><span class="sep">→</span><span class="chip">MoE</span><span class="sep">→</span><span class="chip">足して次の層へ</span></div>
+        <div class="map" aria-label="RMSNorm の中のうち、いま見ている場所"><span class="lbl">RMSNorm の中</span><span class="chip">二乗</span><span class="sep">→</span><span class="chip on">平均</span><span class="sep">→</span><span class="chip">平方根</span><span class="sep">→</span><span class="chip">割る</span></div>
+      </div>
+      <h2 id="h-m">平均は、次元の数に左右されなくする</h2>
+      <p>最後は、合計ではなく平均を使う理由です。STEP 2 のように、成分をすべて同じ大きさに揃えた状態で考えます。成分 1 つにつき正方形が 1 枚あり、次元の数だけ並びます。次元の数を変えてみてください。</p>
+      <div class="controls">
+        <button id="m-n1" type="button" aria-pressed="false">1 次元</button>
+        <button id="m-n4" type="button" aria-pressed="true">4 次元</button>
+        <button id="m-n9" type="button" aria-pressed="false">9 次元</button>
+        <button id="m-n16" type="button" aria-pressed="false">16 次元</button>
+      </div>
+      <p><strong>合計は、正方形を全部つなぎ合わせた大きな正方形です。</strong>次元が増えるほど大きくなり、その一辺で割ると、成分は小さくなっていきます。平均は、何枚あっても 1 枚ぶんのままです。その一辺で割れば、成分はいつも 1 になります。</p>
+      <p class="status" id="m-cap" aria-live="polite"></p>
+      <p class="small">ここでは、正方形に並べやすい 1・4・9・16 次元だけを選べます。7,168 次元では、合計の平方根で割った成分は約 0.012 になります。同じ次元数の中だけで比べれば、合計と平均の違いは定数倍だけで、どちらでも計算は成り立ちます。平均を使うと、次元数が違っても成分の大きさが同じ目盛りに揃います。</p>
+    </div>
+  </section>
+
+  <div class="recap">
+    <h3>RMSNorm のまとめ</h3>
+    <ul class="plain">
+      <li>RMSNorm は、箱がメモ帳を読む前に通す部品です。メモ帳を RMS で割り、長さを捨てて向きだけを渡します（STEP 1）。</li>
+      <li>RMS は、矢印の長さを全成分に均等に配ったときの 1 つぶんです（STEP 2）。</li>
+      <li>二乗は打ち消し合いを防ぎ、平方根は割る数をメモ帳の長さに比例させ、平均は次元の数に左右されなくします（STEP 3〜5）。</li>
+      <li>その結果、メモ帳がどれだけ長くなっても、箱は同じ大きさの入力を受け取れます。層を何十回重ねても箱への入力が暴れないことを、STEP 7 で確かめます。</li>
+    </ul>
+  </div>
+  </div>
+
+  <section class="step" aria-labelledby="h-b">
+    <div class="stage"><svg id="figB" viewBox="0 0 400 400" role="group" aria-label="8 人の専門家の得意な向きと縄張り、選ばれた専門家が返す矢印"></svg></div>
+    <div class="talk">
+      <div class="where">
+        <span class="stepno">STEP 6 / 7</span>
+        <div class="map" aria-label="1 層ぶんの回路のうち、いま見ている場所"><span class="chip">メモ帳</span><span class="sep">→</span><span class="chip">RMSNorm</span><span class="sep">→</span><span class="chip on">MoE</span><span class="sep">→</span><span class="chip">足して次の層へ</span></div>
+      </div>
+      <h2 id="h-b">MoE は、矢印の向きで相談相手を選ぶ</h2>
+      <p>RMSNorm の次は MoE です。RMSNorm を通った黄色いコピーを受け取る箱で、STEP 1 では閉じたままにしていました。中にいるのは 8 人の専門家と、常駐の 1 人です。どの専門家も、矢印を受け取って矢印を返す小さな計算器です。全員に計算させると重いので、毎回 2 人だけを選びます。</p>
+      <p>外側の矢印は専門家の得意な向き、円のすぐ外の帯はその専門家の縄張りです。黄色い矢印を回してください。先が帯に入ると、その専門家が選ばれます。どの向きも、ちょうど 2 人の縄張りに入っています。</p>
+      <p><strong>専門家の番号を押すと、その専門家を黙らせられます。</strong>空いた縄張りは、向きの近い専門家たちが引き継ぎます。その縄張りの外では、返事は何も変わりません。</p>
+      <div class="controls">
+        <div class="pips" id="pips" aria-hidden="true"></div>
+        <span class="small" id="b-cost"></span>
+        <button id="b-reset" type="button">全員を戻す</button>
+      </div>
+      <div class="scores" id="scores" aria-live="off"></div>
+      <dl class="readout">
+        <dt>返事</dt><dd class="c-delta" id="b-d"></dd>
+      </dl>
+      <p class="small">選ばれた 2 人と常駐の 1 人が返した細い矢印を継ぎ足したものが、緑の返事です。DeepSeek-V3 では 256 人から 8 人を選びます。全体は 671B パラメータですが、1 トークンあたりに動くのは 37.6B だけです。「専門家」はたとえで、人が読める分野にきれいに分かれているわけではありません。</p>
+    </div>
+  </section>
+
+  <section class="step" aria-labelledby="h-c">
+    <div class="stage"><svg id="figC" viewBox="0 0 400 400" role="img" aria-label="層を重ねるごとに追記が継ぎ足されていくメモ帳"></svg></div>
+    <div class="talk">
+      <div class="where">
+        <span class="stepno">STEP 7 / 7</span>
+        <div class="map" aria-label="1 層ぶんの回路のうち、いま見ている場所"><span class="chip on">メモ帳</span><span class="sep">→</span><span class="chip on">RMSNorm</span><span class="sep">→</span><span class="chip on">MoE</span><span class="sep">→</span><span class="chip on">足して次の層へ</span></div>
+      </div>
+      <h2 id="h-c">足して、次の層へ。これを 61 回</h2>
+      <p>箱の返事は、メモ帳の先に継ぎ足されます。上書きではありません。点線の緑は、次の層が書き足そうとしている追記の予告です。層ごとに専門家の顔ぶれは別で、選び直しも毎回起きます。</p>
+      <div class="circuit"><svg id="circuit" viewBox="0 0 400 150" role="group" aria-label="1 層ぶんの回路図。線の色はそこを流れているもの"></svg></div>
+      <p><strong>STEP 1 と同じく、回路図の RMSNorm の箱を押すと外せます。</strong>外すと、長いメモ帳ほど大きく書き足され、書き足すとさらに長くなります。これを 61 回重ねると何が起きるか、途中の層で外して確かめてください。青い矢印の先を引っぱって、メモ帳を手で長くすることもできます。</p>
+      <div class="controls">
+        <button id="c-next" type="button" class="primary">次の層へ</button>
+        <button id="c-play" type="button">最後まで再生</button>
+        <button id="c-reset" type="button">最初に戻す</button>
+        <button id="c-seed" type="button">別の重みで試す</button>
+        <span class="small" id="c-seedno"></span>
+      </div>
+      <p class="status" id="c-status" aria-live="polite"></p>
+      <dl class="readout">
+        <dt>層</dt><dd id="c-n"></dd>
+        <dt>メモ帳の長さ</dt><dd class="c-stream" id="c-xl"></dd>
+        <dt>次の追記の長さ</dt><dd class="c-delta" id="c-dl"></dd>
+        <dt>次に相談する相手</dt><dd class="c-expert" id="c-who"></dd>
+      </dl>
+      <div class="chart">
+        <h3>メモ帳の長さと層の数（縦軸は対数）</h3>
+        <svg id="chart" viewBox="0 0 400 160" role="img" aria-label="層ごとのメモ帳の長さ。いま辿っている道と、RMSNorm ありとなしで通した場合の比較"></svg>
+        <ul class="clegend">
+          <li><span class="sw" style="background:var(--stream)"></span>いまの道（RMSNorm あり）</li>
+          <li><span class="sw" style="background:var(--warn)"></span>いまの道（外している間）</li>
+          <li><span class="sw dash"></span>最初から最後まで、あり（青）と、なし（橙）</li>
+        </ul>
+      </div>
+      <p class="small" id="c-stats"></p>
+      <p class="small">この玩具の重みは乱数で、学習していません。発散するかどうかは重み次第です。本物のモデルでも、深く積んだ層を安定して学習させるために正規化が入っています。</p>
+    </div>
+  </section>
+
+  <section class="notes" aria-labelledby="h-n">
+    <h2 id="h-n">玩具と本物の対応</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th></th><th>このページ</th><th>DeepSeek-V3</th></tr></thead>
+        <tbody>
+          <tr><td>メモ帳の次元数</td><td class="num">2</td><td class="num">7,168</td></tr>
+          <tr><td>層の数</td><td class="num">61</td><td class="num">61</td></tr>
+          <tr><td>専門家</td><td class="num">8 人 + 常駐 1 人</td><td class="num">256 人 + 常駐 1 人</td></tr>
+          <tr><td>1 回に選ぶ人数</td><td class="num">2 人</td><td class="num">8 人</td></tr>
+          <tr><td>専門家の中間サイズ</td><td class="num">3</td><td class="num">2,048</td></tr>
+          <tr><td>重み</td><td>固定の乱数</td><td>学習済み</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>このページで省いたもの</h3>
+    <ul class="plain">
+      <li>Attention。他のトークンのメモ帳を見に行く箱で、各層で MoE の前に入ります。</li>
+      <li>RoPE。Attention にトークンの位置を伝える仕組みです。</li>
+      <li>DeepSeek-V3 の最初の 3 層は MoE ではなく、専門家に分かれていない 1 つの大きな FFN です。</li>
+    </ul>
+  </section>
+</div>
+
+<script id="toy">
+const Toy = (() => {
+  const H = 3, E = 8, K = 2, LAYERS = 61, SCALE = 0.5, X0 = [1.7, 0.8];
+  function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const silu = z => z / (1 + Math.exp(-z)), sig = z => 1 / (1 + Math.exp(-z));
+  function makeModel(seed) {
+    const r = rng(seed), u = () => r() * 2 - 1, c = SCALE, layers = [];
+    for (let l = 0; l < LAYERS; l++) {
+      const ex = [];
+      for (let i = 0; i <= E; i++) {
+        const ang = i < E ? ((i + r() * 0.7) / E) * 2 * Math.PI : 0;
+        ex.push({ key: [Math.cos(ang), Math.sin(ang)],
+          W1: [...Array(H)].map(() => [u(), u()]), W3: [...Array(H)].map(() => [u(), u()]),
+          W2: [[u() * c, u() * c, u() * c], [u() * c, u() * c, u() * c]] });
+      }
+      layers.push(ex);
+    }
+    return layers;
+  }
+  function ffn(x, e) {
+    const h = e.W1.map((w, j) => silu(w[0] * x[0] + w[1] * x[1]) * (e.W3[j][0] * x[0] + e.W3[j][1] * x[1]));
+    return e.W2.map(w => w[0] * h[0] + w[1] * h[1] + w[2] * h[2]);
+  }
+  function rmsnorm(x) { const rms = Math.sqrt((x[0] * x[0] + x[1] * x[1]) / 2); return rms > 0 ? [x[0] / rms, x[1] / rms] : [0, 0]; }
+  // Router: score every expert by alignment, keep the top K that are not muted (off[i] true = muted).
+  function route(u, layer, off) {
+    const s = layer.slice(0, E).map(e => sig(u[0] * e.key[0] + u[1] * e.key[1]));
+    const idx = s.map((v, i) => i).filter(i => !(off && off[i])).sort((a, b) => s[b] - s[a]).slice(0, K);
+    return { s, idx };
+  }
+  // One MoE box: route, then weighted sum of the chosen experts plus the shared expert.
+  function moe(u, layer, off) {
+    const { s, idx } = route(u, layer, off);
+    const tot = idx.reduce((t, i) => t + s[i], 0);
+    const parts = [{ who: -1, g: 1, v: ffn(u, layer[E]) }];
+    for (const i of idx) { const o = ffn(u, layer[i]), g = s[i] / tot; parts.push({ who: i, g, v: [g * o[0], g * o[1]] }); }
+    const d = parts.reduce((a, p) => [a[0] + p.v[0], a[1] + p.v[1]], [0, 0]);
+    return { u, s, idx, parts, d };
+  }
+  // One layer from memo x: read (through RMSNorm or raw), consult, return the step.
+  function layerStep(x, layer, useNorm) { const st = moe(useNorm ? rmsnorm(x) : x, layer); st.mode = useNorm; return st; }
+  function simulate(model, useNorm) {
+    const xs = [X0.slice()], steps = []; let diverged = 0;
+    for (let l = 0; l < LAYERS; l++) {
+      const x = xs[l], st = layerStep(x, model[l], useNorm);
+      const x2 = [x[0] + st.d[0], x[1] + st.d[1]], L = Math.hypot(x2[0], x2[1]);
+      steps.push(st); xs.push(x2);
+      if (!isFinite(L) || L > 1e6) { diverged = l + 1; break; }
+    }
+    return { xs, steps, diverged };
+  }
+  function stats(n) {
+    let on = 0, off = 0;
+    for (let seed = 1; seed <= n; seed++) { const m = makeModel(seed); if (simulate(m, true).diverged) on++; if (simulate(m, false).diverged) off++; }
+    return { n, on, off };
+  }
+  // Divide x by a number built from its components. cfg says which boxes are in:
+  // sq (square each component), mean (average; otherwise sum), root (square root of the result).
+  function divide(x, cfg) {
+    const v = x.map(a => cfg.sq ? a * a : a), sum = v.reduce((p, c) => p + c, 0), a = cfg.mean ? sum / x.length : sum;
+    const den = cfg.root ? (a >= 0 ? Math.sqrt(a) : NaN) : a, valid = isFinite(den) && Math.abs(den) > 1e-9;
+    return { den, valid, out: valid ? x.map(c => c / den) : null };
+  }
+  return { E, K, LAYERS, X0, makeModel, rmsnorm, divide, route, moe, layerStep, simulate, stats };
+})();
+</script>
+
+<script>
+(() => {
+  const NS = 'http://www.w3.org/2000/svg', R2 = Math.SQRT2;
+  const $ = id => document.getElementById(id);
+  const S = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ease = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  const c01 = t => Math.max(0, Math.min(1, t));
+  const len = v => Math.hypot(v[0], v[1]);
+  const mul = (a, k) => [a[0] * k, a[1] * k];
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1]];
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const f2 = v => (v < 0 ? '−' : ' ') + Math.abs(v).toFixed(2);
+  const vec = v => '[' + f2(v[0]) + ', ' + f2(v[1]) + ' ]';
+  const compact = new Intl.NumberFormat('ja-JP', { notation: 'compact', maximumFractionDigits: 1 });
+  const big = v => !isFinite(v) ? '∞' : v < 1000 ? v.toFixed(2) : compact.format(v);
+  const px = (v, s) => [200 + v[0] * s, 200 - v[1] * s];
+
+  function arrow(parent, cls, width) {
+    const g = S('g', { class: 'arrow ' + cls }, parent), l = S('line', { 'stroke-width': width }, g), h = S('polygon', {}, g);
+    return { g, set(p1, p2, head) {
+      const dx = p2[0] - p1[0], dy = p2[1] - p1[1], L = Math.hypot(dx, dy);
+      if (!(L > 0.5) || !isFinite(L)) { g.setAttribute('visibility', 'hidden'); return; }
+      g.removeAttribute('visibility');
+      const hl = Math.min(head, L * .6), ux = dx / L, uy = dy / L, bx = p2[0] - ux * hl, by = p2[1] - uy * hl, w = hl * .5;
+      l.setAttribute('x1', p1[0]); l.setAttribute('y1', p1[1]); l.setAttribute('x2', bx); l.setAttribute('y2', by);
+      h.setAttribute('points', `${p2[0]},${p2[1]} ${bx - uy * w},${by + ux * w} ${bx + uy * w},${by - ux * w}`);
+    }, hide() { g.setAttribute('visibility', 'hidden'); } };
+  }
+  function axes(svg) { S('line', { class: 'axis', x1: 0, y1: 200, x2: 400, y2: 200 }, svg); S('line', { class: 'axis', x1: 200, y1: 0, x2: 200, y2: 400 }, svg); }
+  function handle(svg, cls, label, onMove, onKey, hooks) {
+    const g = S('g', { class: 'handle ' + cls, tabindex: 0, role: 'slider', 'aria-label': label }, svg);
+    S('circle', { class: 'hit', r: 24 }, g); S('circle', { class: 'knob', r: 8 }, g);
+    g.addEventListener('pointerdown', e => { g.setPointerCapture(e.pointerId); e.preventDefault(); g.focus(); if (hooks) hooks.down(); });
+    g.addEventListener('pointermove', e => { if (!g.hasPointerCapture(e.pointerId)) return; const r = svg.getBoundingClientRect(); onMove([(e.clientX - r.left) / r.width * 400, (e.clientY - r.top) / r.height * 400]); });
+    const up = () => { if (hooks) hooks.up(); };
+    g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+    g.addEventListener('keydown', e => { const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (k) { e.preventDefault(); onKey(k); } });
+    return { g, at(p) { g.setAttribute('transform', `translate(${p[0]},${p[1]})`); } };
+  }
+  // A box in a circuit that the reader can press to pull out or put back.
+  function switchBox(parent, x, y, w, label, aria, onToggle, alt) {
+    const g = S('g', { class: 'cbox norm', tabindex: 0, role: 'switch', 'aria-label': aria }, parent);
+    S('rect', { x, y, width: w, height: 36, rx: 4 }, g); const tx = S('text', { x: x + w / 2, y: y + 18 }, g); tx.textContent = label;
+    g.addEventListener('click', onToggle);
+    g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } });
+    // With `alt`, the box is swapped for another operation instead of dropping out of the wire.
+    return { g, show(isIn) { if (alt) { tx.textContent = isIn ? label : alt; g.classList.toggle('alt', !isIn); } else g.classList.toggle('out', !isIn); g.setAttribute('aria-checked', String(isIn)); } };
+  }
+  function tween(dur, fn, done) {
+    if (reduce || dur <= 0) { fn(1); done(); return; }
+    const t0 = performance.now();
+    const tick = now => { const t = Math.min(1, (now - t0) / dur); if (fn(t) === false) return; if (t < 1) requestAnimationFrame(tick); else done(); };
+    requestAnimationFrame(tick);
+  }
+
+  const box0 = Toy.makeModel(1)[0];              // the one box STEP 1 treats as closed and STEP 2 opens
+  let seed = 1, model = Toy.makeModel(seed);     // STEP 3's stack of 61 layers
+
+  /* ---------- STEP 1: RMSNorm, problem first ---------- */
+  const A = { s: 56, x: [1.7, 0.8], norm: false, busy: false, max: 3 };
+  (() => {
+    const svg = $('figA'); axes(svg);
+    A.ring = S('circle', { class: 'ring', cx: 200, cy: 200, r: R2 * A.s }, svg);
+    A.ringTxt = S('text', { class: 'svgtxt', x: 200 - R2 * A.s * .72 - 8, y: 200 + R2 * A.s * .72 + 16, 'text-anchor': 'end' }, svg); A.ringTxt.textContent = '半径 √2';
+    A.blue = arrow(svg, 'a-stream', 6); A.blue.g.setAttribute('opacity', '.85');
+    A.yellow = arrow(svg, 'a-copy', 3);
+    A.green = arrow(svg, 'a-delta', 4.5);
+    const clampX = v => { const L = len(v) || 1e-6, t = Math.max(.15, Math.min(A.max, L)); return mul(v, t / L); };
+    A.setX = v => { A.x = clampX(v); drawA(); };
+    A.h = handle(svg, 'a-stream', 'メモ帳の矢印の先。矢印キーで動かせます', p => A.setX([(p[0] - 200) / A.s, (200 - p[1]) / A.s]), k => A.setX(add(A.x, mul(k, .1))));
+
+    const cs = $('circuitA');
+    S('text', { class: 'svgtxt', x: 14, y: 30 }, cs).textContent = 'メモ帳';
+    S('text', { class: 'svgtxt', x: 386, y: 30, 'text-anchor': 'end' }, cs).textContent = '返事';
+    S('line', { class: 'w w-stream', x1: 14, y1: 50, x2: 142, y2: 50 }, cs);
+    A.wire = S('line', { class: 'w w-stream', x1: 142, y1: 50, x2: 236, y2: 50 }, cs);
+    S('line', { class: 'w w-delta', x1: 300, y1: 50, x2: 374, y2: 50 }, cs);
+    S('polygon', { class: 'f-delta', points: '388,50 373,43 373,57' }, cs);
+    const b = S('g', { class: 'cbox moe' }, cs);
+    S('rect', { x: 236, y: 32, width: 64, height: 36, rx: 4 }, b); S('text', { x: 268, y: 50 }, b).textContent = '箱';
+    A.sw = switchBox(cs, 94, 32, 96, 'RMSNorm', 'RMSNorm を回路に入れる', () => { A.norm = !A.norm; drawA(); });
+
+    $('sweepA').addEventListener('click', () => {
+      if (A.busy) return;
+      const L0 = len(A.x), dir = mul(A.x, 1 / L0);
+      if (reduce) { A.setX(mul(dir, L0 > 1.6 ? .5 : 2.8)); return; }
+      A.busy = true; $('sweepA').disabled = true;
+      tween(3600, t => { A.setX(mul(dir, 1.6 + 1.3 * Math.sin(2 * Math.PI * t) + (L0 - 1.6) * Math.pow(Math.cos(Math.PI * t), 2))); },
+        () => { A.setX(mul(dir, L0)); A.busy = false; $('sweepA').disabled = false; });
+    });
+  })();
+  function drawA() {
+    const u = A.norm ? Toy.rmsnorm(A.x) : A.x, r = Toy.moe(u, box0), o = [200, 200];
+    A.blue.set(o, px(A.x, A.s), 16);
+    if (A.norm) A.yellow.set(o, px(u, A.s), 11); else A.yellow.hide();
+    A.ring.setAttribute('visibility', A.norm ? 'visible' : 'hidden'); A.ringTxt.setAttribute('visibility', A.norm ? 'visible' : 'hidden');
+    A.green.set(o, px(r.d, A.s), 12); A.h.at(px(A.x, A.s));
+    A.sw.show(A.norm); A.wire.setAttribute('class', 'w ' + (A.norm ? 'w-copy' : 'w-stream'));
+    $('a-xl').textContent = len(A.x).toFixed(2);
+    const ul = $('a-ul'); ul.textContent = len(u).toFixed(2) + (A.norm ? '  いつも √2' : '  メモ帳そのまま'); ul.className = A.norm ? 'c-copy' : 'c-stream';
+    $('a-dl').textContent = len(r.d).toFixed(2);
+    $('a-meter').style.width = Math.min(100, len(r.d) / 2.7 * 100).toFixed(1) + '%';
+    const s = $('a-status'); s.className = 'status' + (A.norm ? '' : ' c-warn');
+    s.textContent = A.norm ? 'RMSNorm を通しています。箱が読むのは黄色いコピーです。' : 'RMSNorm を外しています。箱は青いメモ帳をそのまま読みます。';
+  }
+
+  /* ---------- STEP 2: what RMS is, drawn on the arrow itself (2D, Pythagoras) ----------
+     G.t runs 0..4: components, squares on them, rotate to the diagonal (= average), read the side (= root), divide. */
+  const G = { s: 68, x: [1.7, 0.8], t: 1, gen: 0, boxes: [] };
+  (() => {
+    const svg = $('figG'); axes(svg);
+    G.unit = S('rect', { class: 'gunit' }, svg);
+    G.unitTxt = S('text', { class: 'qtxt', 'text-anchor': 'middle' }, svg); G.unitTxt.textContent = '1×1';
+    G.ring = S('circle', { class: 'ring', cx: 200, cy: 200, r: 1 }, svg);
+    G.sqA = S('rect', { class: 'gsq' }, svg); G.sqB = S('rect', { class: 'gsq' }, svg);
+    G.txA = S('text', { class: 'gtxt' }, svg); G.txB = S('text', { class: 'gtxt' }, svg);
+    G.box = S('polyline', { class: 'gbox' }, svg);
+    G.legA = S('line', { class: 'gleg', x1: 200, y1: 200 }, svg); G.legB = S('line', { class: 'gleg', x1: 200, y1: 200 }, svg);
+    G.rmsTxt = S('text', { class: 'qtxt', 'text-anchor': 'middle' }, svg);
+    G.eq = arrow(svg, 'a-eq', 3);
+    G.orig = arrow(svg, 'a-stream', 5);
+    G.h = handle(svg, 'a-stream', 'メモ帳の矢印の先。矢印キーで動かせます',
+      p => { const w = [(p[0] - 200) / G.s, (200 - p[1]) / G.s], L = len(w) || 1e-6; setG(G.t <= 3 ? w : mul(w, len(G.x) / L)); },
+      k => setG(add(G.x, mul(k, .1))));
+    const cs = $('circuitG');
+    S('polyline', { class: 'w w-stream', points: '8,32 36,32' }, cs);
+    S('polyline', { class: 'w w-stream', points: '20,32 20,6 332,6 332,14' }, cs);
+    S('line', { class: 'w w-mid', x1: 36, y1: 32, x2: 304, y2: 32 }, cs);
+    S('line', { class: 'w w-copy', x1: 360, y1: 32, x2: 378, y2: 32 }, cs);
+    S('polygon', { class: 'f-copy', points: '392,32 377,25 377,39' }, cs);
+    [['二乗', 36, 72], ['平均', 124, 72], ['平方根', 212, 76], ['割る', 304, 56]].forEach(([lab, x, w]) => {
+      const g = S('g', { class: 'cbox part' }, cs); S('rect', { x, y: 14, width: w, height: 36, rx: 4 }, g); S('text', { x: x + w / 2, y: 32 }, g).textContent = lab; G.boxes.push(g);
+    });
+    $('g-play').addEventListener('click', () => {
+      const g = ++G.gen; if (reduce) { G.t = 4; drawG(); return; }
+      const t0 = performance.now(), tick = now => { if (g !== G.gen) return; const u = Math.min(1, (now - t0) / 6400); G.t = 4 * u; drawG(); if (u < 1) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    });
+    $('g-t').addEventListener('input', e => { G.gen++; G.t = +e.target.value; drawG(); });
+  })();
+  function setG(v) { const L = len(v) || 1e-6, t = Math.max(.6, Math.min(2.2, L)); G.x = mul(v, t / L); drawG(); }
+  function drawG() {
+    const t = G.t, a = G.x[0], b = G.x[1], L = len(G.x), rms = L / R2, sa = a < 0 ? -1 : 1, sb = b < 0 ? -1 : 1;
+    const grow = ease(c01(t)), rot = ease(c01(t - 1)), z = ease(c01(t - 3)), g = 1 + (1 / rms - 1) * z;
+    // "average" = turn the arrow to the diagonal of its quadrant without changing its length
+    const th = Math.atan2(b, a), ph = th + (Math.atan2(sb, sa) - th) * rot, y = [L * Math.cos(ph), L * Math.sin(ph)];
+    const P = v => px(mul(v, g), G.s), o = [200, 200], A = Math.abs(y[0]), B = Math.abs(y[1]);
+    const r2 = v => (Math.round(v * 1e4) / 1e4).toFixed(2);   // two equal areas must print the same digits
+    const rect = (el, p, q) => { el.setAttribute('x', Math.min(p[0], q[0])); el.setAttribute('y', Math.min(p[1], q[1])); el.setAttribute('width', Math.abs(q[0] - p[0])); el.setAttribute('height', Math.abs(q[1] - p[1])); };
+    rect(G.sqA, o, P([y[0], -sb * A * grow])); rect(G.sqB, o, P([-sa * B * grow, y[1]]));
+    const lab = (el, c, side) => { const p = P(c); el.setAttribute('x', p[0]); el.setAttribute('y', p[1]); el.textContent = r2(side * side * g * g); el.setAttribute('visibility', grow > .7 && side * g * G.s > 34 ? 'visible' : 'hidden'); };
+    lab(G.txA, [y[0] / 2, -sb * A / 2], A); lab(G.txB, [-sa * B / 2, y[1] / 2], B);
+    const pa = P([y[0], 0]), pb = P([0, y[1]]), py = P(y);
+    G.legA.setAttribute('x2', pa[0]); G.legA.setAttribute('y2', pa[1]); G.legB.setAttribute('x2', pb[0]); G.legB.setAttribute('y2', pb[1]);
+    G.box.setAttribute('points', `${pa[0]},${pa[1]} ${py[0]},${py[1]} ${pb[0]},${pb[1]}`);
+    rect(G.unit, o, px([sa, sb], G.s));
+    const up = px([sa * .5, sb], G.s); G.unitTxt.setAttribute('x', up[0]); G.unitTxt.setAttribute('y', up[1] + (sb > 0 ? -6 : 15));
+    G.ring.setAttribute('r', L * g * G.s); G.ring.setAttribute('opacity', c01(t - 1));
+    if (rot > 0) { G.eq.set(o, py, 11); G.eq.g.setAttribute('opacity', c01(rot * 3)); } else G.eq.hide();
+    G.orig.set(o, P(G.x), 14); G.orig.g.style.color = `color-mix(in srgb, var(--copy) ${(z * 100).toFixed(0)}%, var(--stream))`;
+    G.h.at(P(G.x));
+    G.rmsTxt.setAttribute('x', pa[0] + sa * 9); G.rmsTxt.setAttribute('y', pa[1] + 4); G.rmsTxt.setAttribute('text-anchor', sa > 0 ? 'start' : 'end');
+    G.rmsTxt.textContent = z > .5 ? '1' : 'RMS = ' + rms.toFixed(2); G.rmsTxt.setAttribute('opacity', c01((t - 2.4) * 2.5));
+    const seg = t <= .001 ? 0 : Math.ceil(t - .001);
+    G.boxes.forEach((bx, i) => bx.classList.toggle('lit', seg === i + 1));
+    $('g-t').value = t;
+    const sum = L * L * g * g;
+    $('g-sum').textContent = sum.toFixed(2) + (z >= 1 ? '  次元の数と同じ' : '  矢印の長さの二乗');
+    $('g-mean').textContent = r2(sum / 2);
+    $('g-rms').textContent = rms.toFixed(2);
+    $('g-cap').textContent = [
+      '成分：矢印を、横と縦の成分に分けます。白い太線が成分です。',
+      '二乗：それぞれの成分を一辺とする正方形を描きます。面積が成分の二乗です。',
+      '平均：長さを変えずに、矢印を斜め 45° まで回します。面積の合計は変わらないまま、2 つの正方形が同じ大きさになります。',
+      '平方根：同じになった正方形の一辺が RMS です。矢印の長さを、すべての成分に均等に配ったときの 1 つぶんです。',
+      '割る：全体を RMS で割ると、その正方形がちょうど 1×1 になります。矢印の先は (1, 1) を通る円の上に乗ります。これが STEP 1 の円です。'][seg];
+  }
+
+  /* ---------- STEP 3: why the square. Start from the naive divisor (plain mean) and put the square in ----------
+     The solid curve is where the copy's tip can go when the memo turns at its current length. */
+  const D = { s: 44, x: [1.7, 0.8], sq: false, mean: true, root: false, gen: 0 };
+  (() => {
+    const svg = $('figD'); axes(svg);
+    S('circle', { class: 'ring', cx: 200, cy: 200, r: R2 * D.s }, svg);
+    S('text', { class: 'svgtxt', x: 200 - R2 * D.s * .72 - 8, y: 200 + R2 * D.s * .72 + 16, 'text-anchor': 'end' }, svg).textContent = 'STEP 1 の円';
+    D.locus = S('path', { class: 'dlocus' }, svg);
+    D.blue = arrow(svg, 'a-stream', 6); D.blue.g.setAttribute('opacity', '.85');
+    D.yellow = arrow(svg, 'a-copy', 3.5);
+    D.h = handle(svg, 'a-stream', 'メモ帳の矢印の先。矢印キーで動かせます',
+      p => { D.gen++; moveD([(p[0] - 200) / D.s, (200 - p[1]) / D.s]); }, k => { D.gen++; moveD(add(D.x, mul(k, .1))); });
+    const cs = $('circuitD');
+    S('polyline', { class: 'w w-stream', points: '8,32 36,32' }, cs);
+    S('polyline', { class: 'w w-stream', points: '20,32 20,6 332,6 332,14' }, cs);
+    S('line', { class: 'w w-mid', x1: 36, y1: 32, x2: 304, y2: 32 }, cs);
+    S('line', { class: 'w w-copy', x1: 360, y1: 32, x2: 378, y2: 32 }, cs);
+    S('polygon', { class: 'f-copy', points: '392,32 377,25 377,39' }, cs);
+    D.swS = switchBox(cs, 36, 14, 72, '二乗', '二乗を回路に入れる', () => { D.sq = !D.sq; drawD(); });
+    [['平均', 124, 72], ['割る', 304, 56]].forEach(([lab, x, w]) => { const g = S('g', { class: 'cbox part' }, cs); S('rect', { x, y: 14, width: w, height: 36, rx: 4 }, g); S('text', { x: x + w / 2, y: 32 }, g).textContent = lab; });
+    $('d-rot').addEventListener('click', () => runD(true));
+    $('d-len').addEventListener('click', () => runD(false));
+  })();
+  function moveD(v) { const L = len(v) || 1e-6, t = Math.max(.8, Math.min(2.6, L)); D.x = mul(v, t / L); drawD(); }
+  // Demo: turn the memo once around, or stretch and shrink it, so the copy's behaviour can be watched.
+  function runD(turn) {
+    const g = ++D.gen, L0 = len(D.x), th0 = Math.atan2(D.x[1], D.x[0]);
+    const at = u => turn ? [L0 * Math.cos(th0 + 2 * Math.PI * u), L0 * Math.sin(th0 + 2 * Math.PI * u)]
+      : mul([Math.cos(th0), Math.sin(th0)], 1.7 + .9 * Math.sin(2 * Math.PI * u) + (L0 - 1.7) * Math.pow(Math.cos(Math.PI * u), 2));
+    if (reduce) { moveD(at(turn ? .375 : .25)); return; }
+    const t0 = performance.now(), tick = now => { if (g !== D.gen) return; const u = Math.min(1, (now - t0) / (turn ? 6000 : 4200)); moveD(at(u)); if (u < 1) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+  function drawD() {
+    const o = [200, 200], L = len(D.x), r = Toy.divide(D.x, D);
+    let d = '', pen = false;
+    for (let k = 0; k <= 360; k++) {
+      const t = k * Math.PI / 180, q = Toy.divide([L * Math.cos(t), L * Math.sin(t)], D);
+      if (!q.valid || len(q.out) > 12) { pen = false; continue; }
+      const p = px(q.out, D.s); d += (pen ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1); pen = true;
+    }
+    D.locus.setAttribute('d', d);
+    D.blue.set(o, px(D.x, D.s), 16); D.h.at(px(D.x, D.s));
+    const cl = r.valid ? len(r.out) : NaN;
+    if (r.valid) D.yellow.set(o, px(cl * D.s > 1500 ? mul(r.out, 1500 / (cl * D.s)) : r.out, D.s), 12); else D.yellow.hide();
+    D.swS.show(D.sq);
+    const why = $('d-why'); why.className = 'status' + (D.sq ? '' : ' c-warn');
+    why.textContent = D.sq ? '二乗すると、マイナスの成分もプラスになります。打ち消し合いがなくなり、コピーはいつもメモ帳と同じ向きを向きます。道は円になりましたが、点線の円とはまだ大きさが違います。'
+      : '二乗がないので、プラスとマイナスの成分が打ち消し合います。割る数が 0 に近づくと、コピーは遠くへ飛びます。マイナスになると、コピーは逆を向きます。';
+    const flipped = r.valid && r.out[0] * D.x[0] + r.out[1] * D.x[1] < 0, now = $('d-now');
+    now.className = 'status' + (!r.valid || flipped ? ' c-warn' : '');
+    now.textContent = !r.valid ? 'いま、割る数が 0 で、コピーを作れません。' : flipped ? 'いま、コピーはメモ帳と逆を向いています。' : 'いま、コピーの長さは ' + big(cl) + ' です。';
+    $('d-den').textContent = isFinite(r.den) ? r.den.toFixed(2) : '作れません';
+    $('d-cl').textContent = r.valid ? big(cl) : '—';
+  }
+
+  /* ---------- STEP 4: why the root. The averaged square's side grows like the memo; its area grows faster ---------- */
+  const rowsOf = svg => [['bar-s', 284], ['bar-c', 326], ['bar-w', 368]].map(([cls, y]) => ({ bar: S('rect', { class: cls, x: 36, y, height: 10, rx: 2 }, svg), txt: S('text', { class: 'ftxt', x: 36, y: y - 7 }, svg) }));
+  const setRows = (rows, items, unit) => rows.forEach((r, i) => { r.bar.setAttribute('width', items[i][0] * unit); r.txt.textContent = items[i][1]; });
+  const Rt = { k: 2 };
+  (() => {
+    const svg = $('figQ'), U = 56, x0 = 36, y0 = 236, f1 = v => v.toFixed(1), f2 = v => v.toFixed(2);
+    Rt.sq = S('rect', { class: 'gsq', x: x0 }, svg); Rt.grid = S('path', { class: 'gtile' }, svg);
+    S('rect', { class: 'gunit gfill', x: x0, y: y0 - U, width: U, height: U }, svg);
+    Rt.side = S('text', { class: 'qtxt', 'text-anchor': 'middle', y: y0 + 16 }, svg); Rt.area = S('text', { class: 'wtxt' }, svg);
+    Rt.rows = rowsOf(svg);
+    Rt.draw = () => {
+      const k = Rt.k, side = k * U, verdict = k > 1.05 ? '縮みます' : k < .95 ? '伸びます' : '変わりません';
+      Rt.sq.setAttribute('y', y0 - side); Rt.sq.setAttribute('width', side); Rt.sq.setAttribute('height', side);
+      let d = ''; for (let i = 1; i * U < side - .5; i++) d += `M${x0 + i * U},${y0}V${y0 - side}M${x0},${y0 - i * U}H${x0 + side}`;
+      Rt.grid.setAttribute('d', d);
+      Rt.side.setAttribute('x', x0 + Math.max(side, U) / 2); Rt.side.textContent = '一辺 ×' + f1(k);
+      Rt.area.setAttribute('x', x0 + Math.max(side, U) + 12); Rt.area.setAttribute('y', y0 - Math.max(side, U) / 2 + 4); Rt.area.textContent = '面積 ×' + f2(k * k);
+      setRows(Rt.rows, [[k, 'メモ帳の長さ ×' + f1(k)], [1, '一辺で割ったコピー ×1.00　変わらない'], [1 / k, '面積で割ったコピー ×' + f2(1 / k) + (k > 1.05 ? '　縮んだ' : k < .95 ? '　伸びた' : '')]], 50);
+      $('q-klabel').textContent = 'メモ帳を ' + f1(k) + ' 倍にする';
+      $('q-cap').textContent = `いまは ${f1(k)} 倍です。一辺は ${f1(k)} 倍、面積は ${f2(k * k)} 倍。一辺で割ると ${f1(k)} ÷ ${f1(k)} = 1 で、コピーは変わりません。面積で割ると ${f1(k)} ÷ ${f2(k * k)} = ${f2(1 / k)} で、コピーは${verdict}。`;
+    };
+    $('q-k').addEventListener('input', e => { Rt.k = +e.target.value; Rt.draw(); });
+  })();
+
+  /* ---------- STEP 5: why the mean. One tile per dimension; the sum is all tiles joined, the mean stays one tile ---------- */
+  const Mn = { n: 4, tiles: [] };
+  (() => {
+    const svg = $('figM'), T = 44, x0 = 36, y0 = 220, f2 = v => v.toFixed(2);
+    for (let i = 0; i < 16; i++) Mn.tiles.push(S('rect', { class: 'gsq', width: T, height: T }, svg));
+    Mn.big = S('rect', { class: 'gbig', x: x0 }, svg);
+    S('rect', { class: 'gunit gfill', x: x0 + 3, y: y0 - T + 3, width: T - 6, height: T - 6 }, svg);
+    Mn.sum = S('text', { class: 'wtxt', x: x0 }, svg);
+    Mn.avg = S('text', { class: 'qtxt' }, svg); Mn.avg2 = S('text', { class: 'qtxt' }, svg);
+    Mn.avg.textContent = '平均 = 1 枚ぶん'; Mn.avg2.textContent = 'その一辺 = 1';
+    Mn.rows = rowsOf(svg);
+    Mn.draw = () => {
+      const n = Mn.n, m = Math.round(Math.sqrt(n)), top = y0 - m * T, tx = x0 + m * T + 14;
+      Mn.tiles.forEach((r, i) => { r.setAttribute('visibility', i < n ? 'visible' : 'hidden'); r.setAttribute('x', x0 + (i % m) * T); r.setAttribute('y', y0 - (Math.floor(i / m) + 1) * T); });
+      Mn.big.setAttribute('y', top); Mn.big.setAttribute('width', m * T); Mn.big.setAttribute('height', m * T);
+      Mn.sum.setAttribute('y', top - 10); Mn.sum.textContent = `合計 = ${n} 枚ぶん　その一辺 = ${m}`;
+      Mn.avg.setAttribute('x', tx); Mn.avg.setAttribute('y', y0 - 26); Mn.avg2.setAttribute('x', tx); Mn.avg2.setAttribute('y', y0 - 8);
+      setRows(Mn.rows, [[1, '成分 1 つの長さ 1'], [1, '平均の平方根で割った成分 1.00　いつも 1'], [1 / m, '合計の平方根で割った成分 ' + f2(1 / m) + (m > 1 ? '　縮んだ' : '')]], 60);
+      [1, 4, 9, 16].forEach(v => $('m-n' + v).setAttribute('aria-pressed', String(v === n)));
+      $('m-cap').textContent = n === 1 ? '1 次元では、合計も平均も同じ 1 枚ぶんです。どちらで割っても成分は 1 です。'
+        : `${n} 次元です。合計は ${n} 枚ぶんなので、その一辺は ${m} です。これで割ると、成分は 1 ÷ ${m} = ${f2(1 / m)} に縮みます。平均は 1 枚ぶんのままなので、その一辺で割れば成分は 1 です。`;
+    };
+    [1, 4, 9, 16].forEach(v => $('m-n' + v).addEventListener('click', () => { Mn.n = v; Mn.draw(); }));
+  })();
+
+  /* ---------- STEP 6: MoE, with territories and mutable experts ---------- */
+  const B = { s: 62, ang: 0.44, off: Array(Toy.E).fill(false), ex: [], rows: [], pips: [] };
+  (() => {
+    const svg = $('figB'); axes(svg);
+    S('circle', { class: 'ring', cx: 200, cy: 200, r: R2 * B.s }, svg);
+    box0.slice(0, Toy.E).forEach((e, i) => {
+      const a = Math.atan2(e.key[1], e.key[0]);
+      B.ex.push({ ang: a < 0 ? a + 2 * Math.PI : a, arc: S('polyline', { class: 'terr' }, svg) });
+    });
+    box0.slice(0, Toy.E).forEach((e, i) => {
+      const g = S('g', { class: 'expert', tabindex: 0, role: 'switch', 'aria-label': (i + 1) + ' 番の専門家。押すと黙らせます' }, svg);
+      arrow(g, 'a-expert', 2.5).set(px(mul(e.key, 1.85), B.s), px(mul(e.key, 2.5), B.s), 9);
+      const tp = px(mul(e.key, 2.85), B.s);
+      S('text', { class: 'keytxt', x: tp[0], y: tp[1] }, g).textContent = i + 1;
+      S('circle', { class: 'hit', cx: tp[0], cy: tp[1], r: 17 }, g);
+      g.addEventListener('click', () => mute(i));
+      g.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); mute(i); } });
+      B.ex[i].g = g;
+    });
+    B.parts = [arrow(svg, 'a-shared', 2), arrow(svg, 'a-expert', 2), arrow(svg, 'a-expert', 2)];
+    B.green = arrow(svg, 'a-delta', 4.5);
+    B.yellow = arrow(svg, 'a-copy', 3);
+    B.h = handle(svg, 'a-copy', 'コピーの矢印の向き。矢印キーで回せます', p => { B.ang = Math.atan2(200 - p[1], p[0] - 200); drawB(); }, k => { B.ang += (k[1] - k[0]) * 0.087; drawB(); });
+    const box = $('scores'), pips = $('pips');
+    for (let i = 0; i <= Toy.E; i++) {
+      const row = document.createElement('div'); row.className = 'srow' + (i === Toy.E ? ' sh on' : '');
+      row.innerHTML = '<span class="who"></span><span class="bar"><i></i></span><span class="val"></span><span class="tag"></span>';
+      row.children[0].textContent = i === Toy.E ? '常駐' : (i + 1) + ' 番';
+      box.appendChild(row); B.rows.push(row);
+      const pip = document.createElement('span'); pip.className = 'pip'; pips.appendChild(pip); B.pips.push(pip);
+    }
+    $('b-reset').addEventListener('click', () => { B.off.fill(false); terr(); drawB(); });
+  })();
+  function mute(i) {
+    if (!B.off[i] && B.off.filter(v => !v).length <= Toy.K) return;   // keep at least K experts awake
+    B.off[i] = !B.off[i]; terr(); drawB();
+  }
+  // Territory of an expert: the arc of directions for which the router picks it. Sampled every degree.
+  function terr() {
+    const N = 360, mem = B.ex.map(() => new Uint8Array(N));
+    for (let k = 0; k < N; k++) { const t = k * 2 * Math.PI / N; for (const i of Toy.route([R2 * Math.cos(t), R2 * Math.sin(t)], box0, B.off).idx) mem[i][k] = 1; }
+    const live = B.ex.map((e, i) => i).filter(i => !B.off[i]).sort((a, b) => B.ex[a].ang - B.ex[b].ang);
+    B.ex.forEach(e => e.arc.setAttribute('points', ''));
+    live.forEach((i, pos) => {
+      const track = live.length % 2 && pos === live.length - 1 ? 2 : pos % 2, rad = 96 + track * 7, m = mem[i];
+      let cnt = 0, start = 0;
+      for (let k = 0; k < N; k++) if (m[k]) { cnt++; if (!m[(k + N - 1) % N]) start = k; }
+      if (!cnt) return;
+      const pts = [], n = cnt === N ? N + 1 : cnt;
+      for (let j = 0; j < n; j++) { const t = (start + j) * 2 * Math.PI / N; pts.push((200 + rad * Math.cos(t)).toFixed(1) + ',' + (200 - rad * Math.sin(t)).toFixed(1)); }
+      B.ex[i].arc.setAttribute('points', pts.join(' '));
+    });
+  }
+  function drawB() {
+    const u = [R2 * Math.cos(B.ang), R2 * Math.sin(B.ang)], r = Toy.moe(u, box0, B.off), o = [200, 200];
+    B.ex.forEach((e, i) => {
+      const on = r.idx.includes(i), off = B.off[i];
+      e.g.classList.toggle('dim', !on && !off); e.g.classList.toggle('muted', off); e.g.setAttribute('aria-checked', String(!off));
+      e.arc.classList.toggle('on', on);
+      const row = B.rows[i]; row.classList.toggle('on', on); row.classList.toggle('mute', off);
+      row.children[1].firstChild.style.width = (r.s[i] * 100).toFixed(1) + '%';
+      row.children[2].textContent = r.s[i].toFixed(2);
+      row.children[3].textContent = off ? '黙らせた' : on ? '重み ' + r.parts.find(p => p.who === i).g.toFixed(2) : '';
+      B.pips[i].className = 'pip' + (on ? ' on' : '') + (off ? ' mute' : '');
+    });
+    const sh = B.rows[Toy.E]; sh.children[1].firstChild.style.width = '100%'; sh.children[2].textContent = ''; sh.children[3].textContent = 'いつも参加';
+    B.pips[Toy.E].className = 'pip sh';
+    $('b-cost').textContent = `今回計算したのは ${r.idx.length + 1} / ${Toy.E + 1} 人`;
+    let base = [0, 0];
+    r.parts.forEach((p, k) => { const end = add(base, p.v); B.parts[k].set(px(base, B.s), px(end, B.s), 7); base = end; });
+    B.green.set(o, px(r.d, B.s), 13); B.yellow.set(o, px(u, B.s), 11); B.h.at(px(u, B.s));
+    $('b-d').textContent = vec(r.d) + '  長さ ' + len(r.d).toFixed(2);
+  }
+
+  /* ---------- STEP 7: the journey ----------
+     State is the path actually walked: xs (memo after each layer) and steps (each remembers whether it read through RMSNorm).
+     C.pre is the step the next layer would take from here; it is drawn as the dotted preview. */
+  const C = { xs: [], steps: [], norm: true, gen: 0, busy: false, playing: false, diverged: 0, dragS: 0, curS: 58, pre: null, ref: null, keys: [] };
+  const nC = () => C.steps.length, xC = () => C.xs[C.xs.length - 1];
+  const ended = () => C.diverged > 0 || nC() >= Toy.LAYERS;
+  const fit = (...vs) => Math.min(58, 165 / Math.max(1.9, ...vs.map(len)));
+  const scaleFor = (x, st) => st ? fit(x, add(x, st.d), st.u) : fit(x);
+  const restS = () => scaleFor(xC(), C.pre);
+  const rest = (s, ghost) => ({ x: xC(), y: null, d: null, ghost, s, i: nC(), st: C.pre, sel: !!C.pre, upto: nC(), phase: null });
+
+  (() => {
+    const svg = $('figC'); axes(svg);
+    C.ring = S('circle', { class: 'ring', cx: 200, cy: 200, r: 1 }, svg);
+    for (let i = 0; i < Toy.E; i++) C.keys.push(S('circle', { class: 'keydot', r: 3 }, svg));
+    C.trail = S('polyline', { class: 'trail' }, svg);
+    C.blue = arrow(svg, 'a-stream', 6); C.blue.g.setAttribute('opacity', '.85');
+    C.ghost = arrow(svg, 'a-delta ghost', 4); C.ghost.g.setAttribute('opacity', '.75');
+    C.green = arrow(svg, 'a-delta', 4.5);
+    C.yellow = arrow(svg, 'a-copy', 3);
+    const idle = () => !C.busy && !C.playing && !ended();
+    C.h = handle(svg, 'a-stream', 'メモ帳の矢印の先。引っぱって長さを変えられます',
+      p => { if (!idle()) return; const s = C.dragS || C.curS, x = [(p[0] - 200) / s, (200 - p[1]) / s], L = len(x) || 1e-6, t = Math.max(.2, Math.min(185 / s, L)); C.xs[C.xs.length - 1] = mul(x, t / L); renderC(s); },
+      k => { if (!idle()) return; C.xs[C.xs.length - 1] = add(xC(), mul(k, .1)); renderC(); },
+      { down() { C.dragS = C.curS; }, up() { const s = C.dragS; C.dragS = 0; if (s && idle()) settle(s, null); } });
+
+    const cs = $('circuit');
+    S('text', { class: 'svgtxt', x: 14, y: 20 }, cs).textContent = 'メモ帳';
+    S('text', { class: 'svgtxt', x: 386, y: 20, 'text-anchor': 'end' }, cs).textContent = '次の層へ';
+    S('line', { class: 'w w-stream', x1: 14, y1: 36, x2: 374, y2: 36 }, cs);
+    S('polygon', { class: 'f-stream', points: '388,36 373,29 373,43' }, cs);
+    S('line', { class: 'w w-stream', x1: 70, y1: 36, x2: 70, y2: 94 }, cs);
+    S('line', { class: 'w w-stream', x1: 69, y1: 94, x2: 142, y2: 94 }, cs);
+    C.wire = S('line', { class: 'w w-copy', x1: 142, y1: 94, x2: 214, y2: 94 }, cs);
+    S('polyline', { class: 'w w-delta', points: '294,94 340,94 340,60' }, cs);
+    S('polygon', { class: 'f-delta', points: '340,48 333,61 347,61' }, cs);
+    S('circle', { class: 'f-stream', cx: 70, cy: 36, r: 4.5 }, cs);
+    C.plus = S('g', { class: 'cplus' }, cs);
+    S('circle', { cx: 340, cy: 36, r: 11 }, C.plus); S('line', { x1: 334, y1: 36, x2: 346, y2: 36 }, C.plus); S('line', { x1: 340, y1: 30, x2: 340, y2: 42 }, C.plus);
+    C.moeBox = S('g', { class: 'cbox moe' }, cs);
+    S('rect', { x: 214, y: 76, width: 80, height: 36, rx: 4 }, C.moeBox); S('text', { x: 254, y: 94 }, C.moeBox).textContent = 'MoE';
+    C.sw = switchBox(cs, 94, 76, 96, 'RMSNorm', 'RMSNorm を回路に入れる', () => setNorm(!C.norm));
+
+    $('c-next').addEventListener('click', () => { if (!C.busy && !C.playing) stepOnce(1500); });
+    $('c-play').addEventListener('click', () => { if (C.playing) { C.playing = false; buttons(); } else if (!C.busy) { C.playing = true; buttons(); loop(); } });
+    $('c-reset').addEventListener('click', () => resetC());
+    $('c-seed').addEventListener('click', () => { seed = seed % 300 + 1; model = Toy.makeModel(seed); rebuildC(); });
+  })();
+
+  function rebuildC() {
+    C.ref = { on: Toy.simulate(model, true).xs.map(len), off: Toy.simulate(model, false).xs.map(len) };
+    $('c-seedno').textContent = '重み #' + seed; resetC();
+  }
+  function resetC() { C.gen++; C.xs = [Toy.X0.slice()]; C.steps = []; C.diverged = 0; C.busy = false; C.playing = false; renderC(); }
+  function circuitC() { C.sw.show(C.norm); C.wire.setAttribute('class', 'w ' + (C.norm ? 'w-copy' : 'w-stream')); }
+
+  function frameC(f) {
+    const o = [200, 200], r = R2 * f.s; C.curS = f.s;
+    C.ring.setAttribute('r', Math.max(r, .01)); C.ring.setAttribute('visibility', r < 1 ? 'hidden' : 'visible');
+    C.keys.forEach((k, j) => {
+      if (!f.st || r < 4) { k.setAttribute('visibility', 'hidden'); return; }
+      const p = px(mul(model[f.i][j].key, R2), f.s), on = f.sel && f.st.idx.includes(j);
+      k.setAttribute('visibility', 'visible'); k.setAttribute('cx', p[0]); k.setAttribute('cy', p[1]); k.setAttribute('r', on ? 6 : 3); k.setAttribute('opacity', on ? 1 : .4);
+    });
+    C.trail.setAttribute('points', C.xs.slice(0, f.upto + 1).map(v => px(v, f.s).map(n => n.toFixed(1)).join(',')).join(' '));
+    const tip = px(f.x, f.s);
+    C.blue.set(o, tip, 16);
+    if (f.y) C.yellow.set(o, px(f.y, f.s), 11); else C.yellow.hide();
+    if (f.d) C.green.set(px(f.base, f.s), px(add(f.base, f.d), f.s), 13); else C.green.hide();
+    if (f.ghost) C.ghost.set(tip, px(add(f.x, f.ghost), f.s), 12); else C.ghost.hide();
+    C.h.at(tip); C.h.g.setAttribute('visibility', f.phase === null && !C.playing && !ended() ? 'visible' : 'hidden');
+    C.sw.g.classList.toggle('lit', f.phase === 'a' && !!f.st && f.st.mode);
+    C.moeBox.classList.toggle('lit', f.phase === 'b'); C.plus.classList.toggle('lit', f.phase === 'c');
+  }
+  function renderC(sFixed) {
+    C.pre = ended() ? null : Toy.layerStep(xC(), model[nC()], C.norm);
+    frameC(rest(sFixed || restS(), C.pre ? C.pre.d : null));
+    circuitC();
+    $('c-n').textContent = nC() + ' / ' + Toy.LAYERS;
+    $('c-xl').textContent = big(len(xC()));
+    $('c-dl').textContent = C.pre ? big(len(C.pre.d)) : '—';
+    $('c-who').textContent = C.pre ? C.pre.idx.map(i => (i + 1) + ' 番').join('と ') + ' + 常駐' : '—';
+    const s = $('c-status'); s.className = 'status';
+    if (C.diverged) { s.textContent = '層 ' + C.diverged + ' でメモ帳の長さが 100 万を超えました。発散です。'; s.classList.add('c-warn'); }
+    else if (ended()) s.textContent = '61 層を通り終えました。';
+    else if (!C.norm) { s.textContent = 'RMSNorm を外しています。箱はメモ帳を生の長さのまま読みます。'; s.classList.add('c-warn'); }
+    else s.textContent = '';
+    buttons(); drawChart();
+  }
+  function buttons() {
+    const end = ended();
+    $('c-next').disabled = end || C.busy || C.playing;
+    $('c-play').disabled = end || (C.busy && !C.playing);
+    $('c-play').textContent = C.playing ? '止める' : '最後まで再生';
+  }
+  // Glide the resting picture from an old scale (and optionally an old preview) to the current one.
+  function settle(sFrom, dFrom) {
+    const g = ++C.gen, sTo = restS(), dTo = C.pre ? C.pre.d : null;
+    tween(380, t => { if (g !== C.gen) return false; const e = ease(t); frameC(rest(sFrom * Math.pow(sTo / sFrom, e), dTo && dFrom ? lerp(dFrom, dTo, e) : dTo)); }, () => {});
+  }
+  function setNorm(v) {
+    const dFrom = C.pre ? C.pre.d : null, sFrom = C.curS;
+    C.norm = v;
+    if (C.busy) { circuitC(); return; }
+    renderC(sFrom); settle(sFrom, dFrom);
+  }
+  function stepOnce(dur, done) {
+    const st = C.pre; if (!st) { if (done) done(); return; }
+    const g = ++C.gen, i = nC(), x = xC(), x2 = add(x, st.d), L2 = len(x2), div = !isFinite(L2) || L2 > 1e6, s0 = C.curS;
+    C.busy = true; buttons();
+    tween(dur, t => {
+      if (g !== C.gen) return false;
+      const a = ease(c01(t / .3)), b = ease(c01((t - .3) / .3)), c = ease(c01((t - .6) / .4));
+      const nextPre = div || i + 1 >= Toy.LAYERS ? null : Toy.layerStep(x2, model[i + 1], C.norm), s1 = scaleFor(x2, nextPre);
+      frameC({ x, y: lerp(x, st.u, a), d: b > 0 ? mul(st.d, b) : null, base: mul(x, c), ghost: null, s: s0 * Math.pow(s1 / s0, ease(t)), i, st, sel: b > 0, upto: i, phase: t < .3 ? 'a' : t < .6 ? 'b' : 'c' });
+    }, () => { if (g !== C.gen) return; C.xs.push(x2); C.steps.push(st); if (div) C.diverged = i + 1; C.busy = false; renderC(); if (done) done(); });
+  }
+  function loop() {
+    if (!C.playing) return;
+    if (ended()) { C.playing = false; renderC(); return; }
+    stepOnce(240, () => { if (reduce) setTimeout(loop, 120); else loop(); });
+  }
+
+  /* ---------- chart: memo length per layer, log scale ---------- */
+  function drawChart() {
+    const svg = $('chart'); svg.textContent = '';
+    const L = 46, Rr = 12, Tp = 10, Bt = 26, W = 400 - L - Rr, Hh = 160 - Tp - Bt, act = C.xs.map(len);
+    const all = [...C.ref.on, ...C.ref.off, ...act].filter(isFinite);
+    const top = Math.min(7, Math.max(1, Math.ceil(Math.log10(Math.max(...all))))), lo = -1;
+    const X = i => L + i / Toy.LAYERS * W;
+    const Y = v => { const e = Math.max(lo, Math.min(top, Math.log10(Math.max(isFinite(v) ? v : 1e9, 1e-9)))); return Tp + (top - e) / (top - lo) * Hh; };
+    const stride = top > 4 ? 2 : 1;
+    for (let e = top; e >= lo; e -= stride) {
+      const y = Tp + (top - e) / (top - lo) * Hh;
+      S('line', { class: 'ctick', x1: L, y1: y, x2: L + W, y2: y }, svg);
+      S('text', { class: 'svgtxt', x: L - 8, y: y + 4, 'text-anchor': 'end' }, svg).textContent = e < 0 ? '0.1' : compact.format(Math.pow(10, e));
+    }
+    for (const i of [0, 20, 40, 61]) S('text', { class: 'svgtxt', x: X(i), y: 160 - 8, 'text-anchor': i === 61 ? 'end' : i === 0 ? 'start' : 'middle' }, svg).textContent = i === 0 ? '層 0' : i;
+    for (const k of ['on', 'off']) S('polyline', { class: 'cline ' + k, points: C.ref[k].map((v, i) => X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join(' ') }, svg);
+    C.steps.forEach((st, k) => S('line', { class: 'cseg ' + (st.mode ? 'on' : 'off'), x1: X(k), y1: Y(act[k]), x2: X(k + 1), y2: Y(act[k + 1]) }, svg));
+    S('circle', { class: 'cmark', cx: X(nC()), cy: Y(act[nC()]), r: 4 }, svg);
+  }
+
+  const st = Toy.stats(300);
+  $('c-stats').textContent = `重みを ${st.n} 通り作り、同じ出発点から 61 層を通しました。途中で発散したのは、RMSNorm ありで ${st.on} 通り、なしで ${st.off} 通りです。`;
+  drawA(); drawG(); drawD(); Rt.draw(); Mn.draw(); terr(); drawB(); rebuildC();
+})();
+</script>
+</body>
+</html>
