@@ -4,10 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>idx.github.io</title>
-<meta name="description" content="idx の公開ページ。">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
+<meta name="description" content="LLM の仕組みを、動かして確かめる図解。">
+<script>
+// Pick the language before first paint: ?lang= wins, then the saved choice, then the browser language.
+(() => {
+  const ok = ["ja", "en", "zh", "ko"];
+  let l = new URLSearchParams(location.search).get("lang");
+  if (!ok.includes(l)) { try { l = localStorage.getItem("llm-viz-lang"); } catch (e) {} }
+  if (!ok.includes(l)) { const n = (navigator.language || "").toLowerCase().slice(0, 2); l = ok.includes(n) ? n : "en"; }
+  window.LANG = l;
+  document.documentElement.lang = { ja: "ja", en: "en", zh: "zh-Hans", ko: "ko" }[l];
+  const family = { ja: "Noto+Sans+JP", en: "Noto+Sans", zh: "Noto+Sans+SC", ko: "Noto+Sans+KR" }[l];
+  const link = document.createElement("link"); link.rel = "stylesheet";
+  link.href = "https://fonts.googleapis.com/css2?family=" + family + ":wght@400;500;700&display=swap";
+  document.head.appendChild(link);
+})();
+</script>
 <style>
-/* Entrance: one narrow column on the same blackboard as llm-viz, a title and a list of what lives here. */
+/* Entrance page: one narrow column on the same blackboard as the explainers, a title and a list. */
 :root {
   color-scheme: dark;
   --bg: #0f1720;
@@ -15,11 +29,13 @@
   --fg: #e7edf3;
   --muted: #94a5b6;
   --stream: #62c6ea;
-  --display: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", serif;
-  --body: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+  --body: "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+:root:lang(en) { --body: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+:root:lang(zh-Hans) { --body: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+:root:lang(ko) { --body: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
 body {
   margin: 0;
   background: var(--bg);
@@ -29,25 +45,60 @@ body {
   line-height: 1.85;
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
-  padding-block: 56px 72px;
+  padding-block: 40px 72px;
 }
 main { max-width: 640px; margin-inline: auto; display: flex; flex-direction: column; gap: 20px; }
-h1 { font-family: var(--display); font-weight: 700; font-size: clamp(30px, 6vw, 42px); line-height: 1.3; margin: 0; }
+.langs { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+.langs a { color: var(--muted); text-decoration: none; }
+.langs a:hover, .langs a[aria-current] { color: var(--fg); }
+.langs a[aria-current] { font-weight: 700; }
+h1 { font-weight: 700; font-size: clamp(30px, 6vw, 42px); line-height: 1.3; letter-spacing: .01em; margin: 0; }
+p { margin: 0; color: var(--muted); }
 ul { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 li { border-bottom: 1px solid var(--line); }
-a { display: flex; flex-direction: column; gap: 2px; padding: 18px 0; color: inherit; text-decoration: none; }
-a .t { font-family: var(--display); font-weight: 600; font-size: 21px; color: var(--fg); }
-a .d { font-size: 14.5px; color: var(--muted); }
-a:hover .t, a:focus-visible .t { color: var(--stream); }
+li a { display: flex; flex-direction: column; gap: 2px; padding: 18px 0; color: inherit; text-decoration: none; }
+li a .t { font-weight: 700; font-size: 20px; color: var(--fg); }
+li a .d { font-size: 14.5px; color: var(--muted); }
+li a:hover .t, li a:focus-visible .t { color: var(--stream); }
 a:focus-visible { outline: 2px solid var(--fg); outline-offset: 4px; }
 </style>
 </head>
 <body>
 <main>
+  <nav class="langs" id="langs" aria-label="Language"></nav>
   <h1>idx.github.io</h1>
   <ul>
-    <li><a href="llm-viz/"><span class="t">llm-viz</span><span class="d">LLM の仕組みを、動かして確かめる図解。</span></a></li>
+    <li><a href="llm-viz/"><span class="t">llm-viz</span><span class="d" data-i18n="viz.d"></span></a></li>
   </ul>
 </main>
+<script>
+// Text of this page per language. A missing key falls back to Japanese.
+const STRINGS = {
+  "ja": {
+    "viz.d": "LLM の仕組みを、動かして確かめる図解。"
+  },
+  "en": {
+    "viz.d": "Explainers for seeing how LLMs work by moving things yourself."
+  },
+  "zh": {
+    "viz.d": "动手操作，看清 LLM 原理的图解。"
+  },
+  "ko": {
+    "viz.d": "직접 움직여 보면서 LLM의 원리를 확인하는 도해."
+  }
+};
+(() => {
+  const dict = STRINGS[LANG] || STRINGS.ja;
+  for (const e of document.querySelectorAll("[data-i18n]")) e.textContent = dict[e.dataset.i18n] ?? STRINGS.ja[e.dataset.i18n];
+  document.querySelector("meta[name=description]").content = dict["viz.d"] ?? STRINGS.ja["viz.d"];
+  const names = { ja: "日本語", en: "English", zh: "中文", ko: "한국어" }, nav = document.getElementById("langs");
+  for (const l in names) {
+    const a = document.createElement("a"); a.href = "?lang=" + l; a.textContent = names[l]; a.lang = l === "zh" ? "zh-Hans" : l;
+    if (l === LANG) a.setAttribute("aria-current", "true");
+    a.addEventListener("click", () => { try { localStorage.setItem("llm-viz-lang", l); } catch (e) {} });
+    nav.appendChild(a);
+  }
+})();
+</script>
 </body>
 </html>
